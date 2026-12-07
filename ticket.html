@@ -15,13 +15,35 @@
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 16px;
+            gap: 14px;
         }
         .toolbar {
             display: flex;
             gap: 10px;
             flex-wrap: wrap;
             justify-content: center;
+            align-items: center;
+        }
+        .density-bar {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            background: #1e293b;
+            border: 1px solid #334155;
+            padding: 8px 12px;
+            border-radius: 10px;
+            font-size: 12px;
+        }
+        .density-bar input {
+            width: 72px;
+            padding: 6px 8px;
+            border-radius: 6px;
+            border: 1px solid #475569;
+            background: #0f172a;
+            color: #f8fafc;
+            font-family: inherit;
+            font-weight: 700;
+            font-size: 13px;
         }
         button {
             border: 0;
@@ -40,6 +62,13 @@
             background: #1e293b;
             color: #f8fafc;
             border: 1px solid #334155;
+        }
+        .btn-apply {
+            background: #38bdf8;
+            color: #090d16;
+            padding: 7px 12px;
+            border-radius: 7px;
+            font-size: 12px;
         }
         .ticket {
             width: 300px;
@@ -83,7 +112,7 @@
                 margin: 0;
                 align-items: flex-start;
             }
-            .toolbar { display: none; }
+            .toolbar, .density-bar { display: none; }
             .ticket {
                 width: 76mm;
                 padding: 2mm;
@@ -97,6 +126,12 @@
     <div class="toolbar">
         <button class="btn-print" onclick="window.print()">IMPRIMIR TICKET</button>
         <button class="btn-refresh" onclick="loadLatestTicket()">ACTUALIZAR ÚLTIMO</button>
+    </div>
+
+    <div class="density-bar">
+        <label for="input-densidad">Densidad (Tn/m³):</label>
+        <input type="number" id="input-densidad" step="0.01" min="0.1" value="1.55">
+        <button type="button" class="btn-apply" onclick="applyDensity()">Aplicar</button>
     </div>
 
     <div class="ticket" id="ticket-view">
@@ -132,15 +167,77 @@
     </div>
 
     <script>
+        function parseNum(val) {
+            if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+            if (!val) return 0;
+            const n = parseFloat(String(val).replace(',', '.').trim());
+            return Number.isFinite(n) ? n : 0;
+        }
+
+        function getTicketsFromStorage() {
+            const keys = ['control_arenera_tickets', 'sandcore_fb_tickets', 'sandcore_tickets'];
+            for (const k of keys) {
+                const raw = localStorage.getItem(k);
+                if (raw) {
+                    try {
+                        const parsed = JSON.parse(raw);
+                        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+                    } catch (_) {}
+                }
+            }
+            return [];
+        }
+
+        function getConfigFromStorage() {
+            const keys = ['control_arenera_cfg', 'sandcore_fb_config', 'sandcore_config'];
+            for (const k of keys) {
+                const raw = localStorage.getItem(k);
+                if (raw) {
+                    try {
+                        return JSON.parse(raw);
+                    } catch (_) {}
+                }
+            }
+            return {};
+        }
+
+        function getActiveDensity(cfg) {
+            const override = parseNum(localStorage.getItem('control_arenera_densidad_override'));
+            if (override > 0) return override;
+            const cfgDens = parseNum(cfg.densidad);
+            return cfgDens > 0 ? cfgDens : 1.55;
+        }
+
+        function applyDensity() {
+            const val = parseNum(document.getElementById('input-densidad').value);
+            if (val > 0) {
+                localStorage.setItem('control_arenera_densidad_override', String(val));
+            }
+            loadLatestTicket();
+        }
+
         function loadLatestTicket() {
-            const cfg = JSON.parse(localStorage.getItem('control_arenera_cfg') || '{}');
-            const list = JSON.parse(localStorage.getItem('control_arenera_tickets') || '[]');
-            const tk = list[0];
+            const cfg = getConfigFromStorage();
+            const list = getTicketsFromStorage();
+            const densidad = getActiveDensity(cfg);
+
+            const inputDens = document.getElementById('input-densidad');
+            if (document.activeElement !== inputDens) {
+                inputDens.value = densidad;
+            }
 
             document.getElementById('t-titulo').textContent = cfg.tituloTicket || 'CONTROL ARENERA';
-            if (!tk) return;
+            if (!list.length) return;
 
-            const nro = tk.ticket_nro || String(tk.seq || 1).padStart(5, '0');
+            const sorted = [...list].sort((a, b) => {
+                const seqDiff = (parseNum(b.seq) || parseNum(b.id) || 0) - (parseNum(a.seq) || parseNum(a.id) || 0);
+                if (seqDiff !== 0) return seqDiff;
+                return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+            });
+            const tk = sorted[0];
+
+            const rawNro = tk.ticket_nro || String(tk.seq || tk.id || 1).padStart(5, '0');
+            const nro = String(rawNro).startsWith('0') ? String(rawNro) : String(rawNro).padStart(5, '0');
             document.getElementById('t-nro').textContent = `TICKET ${nro}`;
             document.getElementById('t-pie').textContent = `N° ${nro}`;
 
@@ -150,15 +247,19 @@
             document.getElementById('t-arena').textContent = tk.tipo_arena || '--';
             document.getElementById('t-mod').textContent = tk.pasa_por_balanza ? 'BALANZA (PESO NETO)' : 'CUBICAJE (SIN BALANZA)';
 
-            const m3 = `${Number(tk.cantidad_m3 || 0).toFixed(2)} m³`;
-            const tn = `${Number(tk.peso_neto_tn || 0).toFixed(2)} Tn`;
+            let m3Val = parseNum(tk.cantidad_m3);
+            let tnVal = parseNum(tk.peso_neto_tn);
 
             if (tk.pasa_por_balanza) {
-                document.getElementById('t-main').textContent = tn;
-                document.getElementById('t-sub').textContent = `Vol. Equiv.: ${m3}`;
+                if (!tnVal && m3Val) tnVal = m3Val * densidad;
+                m3Val = tnVal / densidad;
+                document.getElementById('t-main').textContent = `${tnVal.toFixed(2)} Tn`;
+                document.getElementById('t-sub').textContent = `Vol. Equiv.: ${m3Val.toFixed(2)} m³`;
             } else {
-                document.getElementById('t-main').textContent = m3;
-                document.getElementById('t-sub').textContent = `Peso Est.: ${tn}`;
+                if (!m3Val && tnVal) m3Val = tnVal / densidad;
+                tnVal = m3Val * densidad;
+                document.getElementById('t-main').textContent = `${m3Val.toFixed(2)} m³`;
+                document.getElementById('t-sub').textContent = `Peso Est.: ${tnVal.toFixed(2)} Tn`;
             }
 
             document.getElementById('t-patente').textContent = tk.patente_camion || 'S/D';
