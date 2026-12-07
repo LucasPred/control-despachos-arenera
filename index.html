@@ -876,41 +876,24 @@
         }
     </script>
     <script>
+<script>
 (function () {
- <script>
-(function () {
-  if (document.getElementById('btn-flotante-ticket-arenera')) return;
-
-  function leerTicketsGuardados() {
+  function leerTickets() {
     const claves = ['control_arenera_tickets', 'sandcore_fb_tickets', 'sandcore_tickets'];
     for (const c of claves) {
       try {
-        const datos = JSON.parse(localStorage.getItem(c) || '[]');
-        if (Array.isArray(datos) && datos.length > 0) return datos;
+        const arr = JSON.parse(localStorage.getItem(c) || '[]');
+        if (Array.isArray(arr) && arr.length > 0) return arr;
       } catch (_) {}
     }
     return [];
   }
 
-  function obtenerUltimoTicket() {
-    const lista = leerTicketsGuardados();
-    if (!lista.length) return null;
-    const ordenados = [...lista].sort((a, b) => {
-      const seqA = Number(a.seq || a.id || 0);
-      const seqB = Number(b.seq || b.id || 0);
-      if (seqB !== seqA) return seqB - seqA;
-      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
-    });
-    return ordenados[0];
-  }
-
-  function imprimirUltimo() {
-    const tk = obtenerUltimoTicket();
+  function abrirVentanaTicket(tk) {
     if (!tk) {
-      alert('Todavía no hay tickets guardados para imprimir.');
+      alert('No se encontró el detalle de este ticket en el almacenamiento.');
       return;
     }
-
     const nro = tk.ticket_nro || String(tk.seq || tk.id || 1).padStart(5, '0');
     const f = new Date(tk.created_at || Date.now());
     const fecha = `${f.toLocaleDateString('es-AR')} ${f.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`;
@@ -921,7 +904,7 @@
 
     const win = window.open('', '_blank', 'width=360,height=620');
     if (!win) {
-      alert('Habilitá las ventanas emergentes en el navegador para abrir el ticket.');
+      alert('Habilitá las ventanas emergentes en Chrome para abrir el ticket.');
       return;
     }
 
@@ -962,15 +945,51 @@
     win.document.close();
   }
 
-  const btn = document.createElement('button');
-  btn.id = 'btn-flotante-ticket-arenera';
-  btn.type = 'button';
-  btn.textContent = 'IMPRIMIR ÚLTIMO TICKET';
-  btn.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;background:#f59e0b;color:#090d16;font-family:monospace;font-weight:800;font-size:13px;padding:12px 16px;border-radius:10px;border:2px solid #090d16;box-shadow:0 6px 20px rgba(0,0,0,0.45);cursor:pointer;';
-  btn.addEventListener('click', imprimirUltimo);
-  document.body.appendChild(btn);
+  function buscarTicketPorTarjeta(card) {
+    const tickets = leerTickets();
+    const texto = (card.innerText || '').trim();
+    const matchNro = texto.match(/\b\d{4,6}\b/);
+    if (matchNro) {
+      const nroBuscado = matchNro[0].padStart(5, '0');
+      const encontrado = tickets.find(t => String(t.ticket_nro || '').padStart(5, '0') === nroBuscado);
+      if (encontrado) return encontrado;
+    }
+    return tickets[0] || null;
+  }
+
+  function agregarBotonesAlLadoDeWsp() {
+    const candidatos = document.querySelectorAll('button, a');
+    candidatos.forEach(el => {
+      const txt = (el.textContent || '').toLowerCase();
+      const href = (el.getAttribute('href') || '').toLowerCase();
+      const onclick = (el.getAttribute('onclick') || '').toLowerCase();
+      const esWsp = txt.includes('wsp') || txt.includes('whatsapp') || href.includes('wa.me') || href.includes('whatsapp') || onclick.includes('whatsapp') || onclick.includes('wsp');
+
+      if (!esWsp) return;
+      const contenedor = el.parentElement;
+      if (!contenedor || contenedor.querySelector('.btn-ticket-lado-wsp')) return;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-ticket-lado-wsp';
+      btn.textContent = '🖨️ Ticket';
+      btn.style.cssText = 'background:#f59e0b;color:#090d16;font-weight:800;font-size:11px;padding:6px 10px;border-radius:8px;border:0;cursor:pointer;margin-left:6px;display:inline-flex;align-items:center;gap:4px;';
+
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const tarjeta = el.closest('div[class*="border"], div[class*="bg-"], li, tr') || contenedor.parentElement || contenedor;
+        const tk = buscarTicketPorTarjeta(tarjeta);
+        abrirVentanaTicket(tk);
+      });
+
+      el.insertAdjacentElement('afterend', btn);
+    });
+  }
+
+  window.addEventListener('DOMContentLoaded', agregarBotonesAlLadoDeWsp);
+  setInterval(agregarBotonesAlLadoDeWsp, 1000);
 })();
-</script>
 </script>
 </body>
 </html>
