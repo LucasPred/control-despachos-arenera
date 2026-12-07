@@ -1,1 +1,1271 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SANDCORE | Control de Despachos & Tickera Industrial</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- SheetJS (Exportación Excel) -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <!-- Supabase JS v2 -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
 
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        industrial: {
+                            950: '#090d16',
+                            900: '#0f172a',
+                            800: '#1e293b',
+                            700: '#334155',
+                            amber: '#f59e0b',
+                            amberDark: '#d97706',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #090d16;
+            color: #f8fafc;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(51, 65, 85, 0.6);
+        }
+        .ticket-paper {
+            background: #fdfbf7;
+            color: #111827;
+            font-family: 'JetBrains Mono', monospace;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);
+            position: relative;
+        }
+        .ticket-paper::after {
+            content: "";
+            position: absolute;
+            bottom: -8px;
+            left: 0;
+            right: 0;
+            height: 8px;
+            background: linear-gradient(-45deg, transparent 4px, #fdfbf7 4px), linear-gradient(45deg, transparent 4px, #fdfbf7 4px);
+            background-size: 8px 8px;
+        }
+        /* Estilos exclusivos para impresora térmica 80mm */
+        @media print {
+            body * { visibility: hidden; }
+            #printable-ticket, #printable-ticket * { visibility: visible; }
+            #printable-ticket {
+                position: fixed;
+                left: 0;
+                top: 0;
+                width: 76mm;
+                padding: 2mm;
+                margin: 0;
+                box-shadow: none;
+                background: #fff !important;
+                color: #000 !important;
+            }
+            .ticket-paper::after { display: none; }
+        }
+        /* Scrollbar sutil */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- NAVBAR SUPERIOR -->
+    <header class="glass-panel sticky top-0 z-40 px-4 py-3 border-b border-slate-800">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <!-- Marca & Estado de Conexión -->
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-amber-600 flex items-center justify-center text-slate-950 font-extrabold text-xl shadow-lg shadow-amber-500/20">
+                    <i data-lucide="layers" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h1 class="font-extrabold tracking-tight text-lg text-white">SANDCORE <span class="text-amber-500 font-mono text-xs px-1.5 py-0.5 bg-amber-500/10 rounded border border-amber-500/30">LIVE</span></h1>
+                    </div>
+                    <div class="flex items-center gap-2 text-xs text-slate-400">
+                        <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                        <span id="conn-label">Modo Local (Listo para Supabase)</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Selector de Vista (Cabecera vs Dueños) -->
+            <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <button onclick="switchView('cabecera')" id="btn-view-cabecera" class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all bg-amber-500 text-slate-950 shadow">
+                    <i data-lucide="printer" class="w-4 h-4"></i>
+                    <span>Cabecera / Tickera</span>
+                </button>
+                <button onclick="switchView('duenos')" id="btn-view-duenos" class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all text-slate-400 hover:text-white">
+                    <i data-lucide="activity" class="w-4 h-4"></i>
+                    <span>Control Dueños</span>
+                    <span id="badge-live-count" class="ml-1 px-1.5 py-0.2 text-xs font-mono bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">0</span>
+                </button>
+            </div>
+
+            <!-- Configuración & Reloj -->
+            <div class="flex items-center gap-3">
+                <div class="hidden md:block text-right font-mono">
+                    <div id="live-clock" class="text-sm font-bold text-white">--:--:--</div>
+                    <div id="live-date" class="text-[11px] text-slate-400">--/--/----</div>
+                </div>
+                <button onclick="openConfigModal()" title="Configurar Supabase y WhatsApp" class="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+                    <i data-lucide="settings" class="w-5 h-5"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- CONTENIDO PRINCIPAL -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-4 md:p-6">
+
+        <!-- ========================================================= -->
+        <!-- VISTA 1: CABECERA / EMISIÓN DE TICKETS                    -->
+        <!-- ========================================================= -->
+        <section id="view-cabecera" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- Panel Izquierdo: Formulario Táctil de Carga (7 cols) -->
+            <div class="lg:col-span-7 space-y-5">
+                <div class="glass-panel rounded-2xl p-5 md:p-6 shadow-xl">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-5">
+                        <div>
+                            <h2 class="text-lg font-bold text-white flex items-center gap-2">
+                                <i data-lucide="truck" class="w-5 h-5 text-amber-500"></i>
+                                Nuevo Despacho en Cabecera
+                            </h2>
+                            <p class="text-xs text-slate-400 mt-0.5">Complete origen y cubicaje/pesaje para emitir ticket trazable</p>
+                        </div>
+                        <div class="text-right">
+                            <span class="text-[11px] uppercase tracking-wider text-slate-400 block">Próximo Ticket</span>
+                            <span id="next-ticket-num" class="font-mono text-xl font-extrabold text-amber-400">#00001</span>
+                        </div>
+                    </div>
+
+                    <!-- 1. Selección de Punto de Carga -->
+                    <div class="mb-5">
+                        <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">
+                            1. Punto de Extracción / Acopio
+                        </label>
+                        <div id="origen-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                            <!-- Se renderiza dinámicamente desde la configuración -->
+                        </div>
+                    </div>
+
+                    <!-- 2. Tipo de Material -->
+                    <div class="mb-5">
+                        <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+                            2. Clasificación de Arena
+                        </label>
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="arena-grid">
+                            <!-- Botones de tipo de arena -->
+                        </div>
+                    </div>
+
+                    <!-- 3. Modalidad de Medición (Balanza vs Cubicaje) -->
+                    <div class="mb-5">
+                        <div class="flex items-center justify-between mb-2.5">
+                            <label class="text-xs font-bold uppercase tracking-wider text-slate-400">
+                                3. Modalidad de Medición
+                            </label>
+                            <span class="text-xs font-mono text-slate-400">Densidad ref: <strong id="lbl-densidad" class="text-amber-400">1.55</strong> tn/m³</span>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3 mb-4">
+                            <button type="button" onclick="setBalanzaMode(false)" id="btn-mode-m3" class="p-3.5 rounded-xl border-2 border-amber-500 bg-amber-500/10 text-left transition flex items-center gap-3">
+                                <div class="p-2 rounded-lg bg-amber-500 text-slate-950">
+                                    <i data-lucide="box" class="w-5 h-5"></i>
+                                </div>
+                                <div>
+                                    <div class="font-bold text-sm text-white">Sin Balanza (m³)</div>
+                                    <div class="text-[11px] text-slate-400">Cubicaje pala / tolva</div>
+                                </div>
+                            </button>
+
+                            <button type="button" onclick="setBalanzaMode(true)" id="btn-mode-tn" class="p-3.5 rounded-xl border-2 border-slate-800 bg-slate-900/60 hover:border-slate-700 text-left transition flex items-center gap-3">
+                                <div class="p-2 rounded-lg bg-slate-800 text-slate-300">
+                                    <i data-lucide="scale" class="w-5 h-5"></i>
+                                </div>
+                                <div>
+                                    <div class="font-bold text-sm text-white">Con Balanza (Tn)</div>
+                                    <div class="text-[11px] text-slate-400">Pesaje camión certificado</div>
+                                </div>
+                            </button>
+                        </div>
+
+                        <!-- Input Principal Numérico + Botones Rápidos -->
+                        <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-4">
+                            <div class="flex items-center justify-between mb-2">
+                                <span id="input-unit-label" class="text-xs font-bold uppercase text-amber-400">Cantidad en Metros Cúbicos (m³)</span>
+                                <span id="converted-preview" class="text-xs font-mono text-slate-400">Equiv. estimado: 0.00 Tn</span>
+                            </div>
+                            <div class="flex items-center gap-3">
+                                <input type="number" step="0.01" min="0" id="input-cantidad" oninput="updateLiveTicketPreview()" placeholder="0.00"
+                                    class="w-full bg-slate-900 border border-slate-700 focus:border-amber-500 rounded-xl px-4 py-3 text-3xl font-mono font-extrabold text-white outline-none">
+                                <span id="input-unit-badge" class="text-xl font-mono font-bold text-slate-400 px-3">m³</span>
+                            </div>
+                            <!-- Botones de incremento rápido -->
+                            <div class="grid grid-cols-5 gap-2 mt-3" id="quick-add-buttons">
+                                <button type="button" onclick="addCantidad(1)" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-mono text-xs font-bold text-slate-200">+1</button>
+                                <button type="button" onclick="addCantidad(5)" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-mono text-xs font-bold text-slate-200">+5</button>
+                                <button type="button" onclick="addCantidad(10)" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-mono text-xs font-bold text-slate-200">+10</button>
+                                <button type="button" onclick="addCantidad(15)" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-mono text-xs font-bold text-slate-200">+15</button>
+                                <button type="button" onclick="clearCantidad()" class="py-2 rounded-lg bg-rose-950/60 hover:bg-rose-900/60 border border-rose-800/50 font-mono text-xs font-bold text-rose-300">LIMPIAR</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 4. Datos de Trazabilidad del Transporte y Operador -->
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+                        <div>
+                            <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1">Patente Camión</label>
+                            <input type="text" id="input-patente" oninput="this.value = this.value.toUpperCase(); updateLiveTicketPreview()" placeholder="Ej: AF 482 KL"
+                                class="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-lg px-3 py-2.5 text-sm font-mono text-white outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1">Chofer / Cliente</label>
+                            <input type="text" id="input-chofer" oninput="updateLiveTicketPreview()" placeholder="Opcional"
+                                class="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-lg px-3 py-2.5 text-sm text-white outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1">Operador Cabecera</label>
+                            <input type="text" id="input-operador" oninput="updateLiveTicketPreview()" value="Operador Turno 1"
+                                class="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-lg px-3 py-2.5 text-sm text-white outline-none">
+                        </div>
+                    </div>
+
+                    <!-- Botón Principal de Emisión -->
+                    <button type="button" onclick="emitirTicket()" id="btn-emitir"
+                        class="w-full py-4 px-6 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-extrabold text-base tracking-wide shadow-lg shadow-amber-500/25 flex items-center justify-center gap-3 transition transform active:scale-[0.99]">
+                        <i data-lucide="check-circle-2" class="w-6 h-6"></i>
+                        <span>EMITIR TICKET, IMPRIMIR Y ENVIAR A WHATSAPP</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Panel Derecho: Vista Previa Ticket Térmico 80mm + Últimos Emitidos (5 cols) -->
+            <div class="lg:col-span-5 space-y-5">
+                <!-- Ticket Térmico en Vivo -->
+                <div class="glass-panel rounded-2xl p-5 flex flex-col items-center">
+                    <div class="w-full flex items-center justify-between mb-4">
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                            <i data-lucide="receipt" class="w-4 h-4 text-amber-500"></i>
+                            Vista Previa Tickera (80mm)
+                        </span>
+                        <button onclick="window.print()" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1.5 transition">
+                            <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+                            Reimprimir Último
+                        </button>
+                    </div>
+
+                    <!-- Papel Térmico -->
+                    <div id="printable-ticket" class="ticket-paper w-full max-w-[320px] p-5 rounded-t-sm text-xs leading-relaxed">
+                        <div class="text-center border-b-2 border-dashed border-gray-400 pb-3 mb-3">
+                            <div id="tk-empresa" class="font-extrabold text-base tracking-tight uppercase">PLANTA ARENERA</div>
+                            <div class="text-[10px] text-gray-600">CONTROL DE DESPACHO EN CIRCUITO CERRADO</div>
+                            <div class="mt-2 inline-block bg-black text-white px-3 py-0.5 font-bold text-sm" id="tk-numero">TICKET #00001</div>
+                        </div>
+
+                        <div class="space-y-1.5 border-b border-dashed border-gray-400 pb-3 mb-3">
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">FECHA/HORA:</span>
+                                <span class="font-bold" id="tk-fecha">--/--/---- --:--</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">ORIGEN:</span>
+                                <span class="font-bold uppercase" id="tk-origen">TOLVA 1</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">MATERIAL:</span>
+                                <span class="font-bold uppercase" id="tk-arena">ARENA FINA</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">MEDICIÓN:</span>
+                                <span class="font-bold" id="tk-modalidad">CUBICAJE (SIN BALANZA)</span>
+                            </div>
+                        </div>
+
+                        <div class="bg-gray-100 border border-gray-300 p-2.5 rounded text-center mb-3">
+                            <div class="text-[10px] text-gray-600 uppercase">Carga Autorizada</div>
+                            <div class="text-2xl font-extrabold tracking-tight" id="tk-principal">0.00 m³</div>
+                            <div class="text-[11px] font-semibold text-gray-700" id="tk-secundario">Equiv. Est.: 0.00 Tn</div>
+                        </div>
+
+                        <div class="space-y-1 text-[11px] border-b border-dashed border-gray-400 pb-3 mb-3">
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">DOMINIO:</span>
+                                <span class="font-bold" id="tk-patente">S/D</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">CHOFER:</span>
+                                <span class="font-bold" id="tk-chofer">S/D</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">OPERADOR:</span>
+                                <span class="font-bold" id="tk-operador">Operador Turno 1</span>
+                            </div>
+                        </div>
+
+                        <div class="text-center text-[10px] text-gray-600">
+                            <div>SELLO DE TRAZABILIDAD DIGITAL</div>
+                            <div class="font-bold text-black mt-0.5" id="tk-hash">HASH: #PENDIENTE</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Últimos 4 Tickets en Cabecera (con botón reenviar WSP) -->
+                <div class="glass-panel rounded-2xl p-4">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">Últimos Despachos Emitidos</h3>
+                    <div id="cabecera-recent-list" class="space-y-2">
+                        <!-- Lista dinámica -->
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================================= -->
+        <!-- VISTA 2: TABLERO EJECUTIVO DE DUEÑOS (TIEMPO REAL)        -->
+        <!-- ========================================================= -->
+        <section id="view-duenos" class="hidden space-y-6">
+            
+            <!-- Barra de Filtros y Acciones Ejecutivas -->
+            <div class="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+                <div class="flex flex-wrap items-center gap-3">
+                    <div>
+                        <label class="block text-[10px] uppercase font-bold text-slate-400">Fecha de Auditoría</label>
+                        <input type="date" id="filter-date" onchange="renderDashboard()" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-sm font-mono text-white">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] uppercase font-bold text-slate-400">Origen</label>
+                        <select id="filter-origen" onchange="renderDashboard()" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white">
+                            <option value="ALL">Todos los orígenes</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[10px] uppercase font-bold text-slate-400">Modalidad</label>
+                        <select id="filter-balanza" onchange="renderDashboard()" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white">
+                            <option value="ALL">Todas (Balanza + Cubicaje)</option>
+                            <option value="BALANZA">Solo Con Balanza (Tn)</option>
+                            <option value="CUBICAJE">Solo Sin Balanza (m³)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <button onclick="exportToExcel()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/20 transition">
+                        <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                        <span>Exportar Auditoría Excel (.xlsx)</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- KPIs Principales -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="glass-panel rounded-2xl p-5 border-l-4 border-l-amber-500">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <p class="text-xs font-bold uppercase text-slate-400">Volumen Total Despachado</p>
+                            <h3 id="kpi-m3" class="text-3xl font-mono font-extrabold text-white mt-1">0.00 <span class="text-base text-amber-500">m³</span></h3>
+                        </div>
+                        <div class="p-2.5 rounded-xl bg-amber-500/10 text-amber-500"><i data-lucide="box" class="w-5 h-5"></i></div>
+                    </div>
+                    <p id="kpi-m3-sub" class="text-xs text-slate-400 mt-2">0 viajes por cubicaje directo</p>
+                </div>
+
+                <div class="glass-panel rounded-2xl p-5 border-l-4 border-l-sky-500">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <p class="text-xs font-bold uppercase text-slate-400">Tonelaje Total (Balanza + Est.)</p>
+                            <h3 id="kpi-tn" class="text-3xl font-mono font-extrabold text-white mt-1">0.00 <span class="text-base text-sky-400">Tn</span></h3>
+                        </div>
+                        <div class="p-2.5 rounded-xl bg-sky-500/10 text-sky-400"><i data-lucide="scale" class="w-5 h-5"></i></div>
+                    </div>
+                    <p id="kpi-tn-sub" class="text-xs text-slate-400 mt-2">0.00 Tn certificadas en balanza</p>
+                </div>
+
+                <div class="glass-panel rounded-2xl p-5 border-l-4 border-l-emerald-500">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <p class="text-xs font-bold uppercase text-slate-400">Tickets Válidos Emitidos</p>
+                            <h3 id="kpi-tickets" class="text-3xl font-mono font-extrabold text-white mt-1">0</h3>
+                        </div>
+                        <div class="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400"><i data-lucide="ticket" class="w-5 h-5"></i></div>
+                    </div>
+                    <p id="kpi-ultimo" class="text-xs text-slate-400 mt-2">Último despacho: Sin registros</p>
+                </div>
+
+                <div class="glass-panel rounded-2xl p-5 border-l-4 border-l-rose-500">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <p class="text-xs font-bold uppercase text-slate-400">Alertas / Anulados</p>
+                            <h3 id="kpi-anulados" class="text-3xl font-mono font-extrabold text-rose-400 mt-1">0</h3>
+                        </div>
+                        <div class="p-2.5 rounded-xl bg-rose-500/10 text-rose-400"><i data-lucide="shield-alert" class="w-5 h-5"></i></div>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-2">Trazabilidad inmutable activa</p>
+                </div>
+            </div>
+
+            <!-- Gráficos Analíticos -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div class="glass-panel rounded-2xl p-5">
+                    <h3 class="text-sm font-bold text-white mb-4 flex items-center gap-2">
+                        <i data-lucide="bar-chart-3" class="w-4 h-4 text-amber-500"></i>
+                        Extracción por Pileta / Pila / Tolva / Silo (m³)
+                    </h3>
+                    <div class="h-64">
+                        <canvas id="chart-origenes"></canvas>
+                    </div>
+                </div>
+                <div class="glass-panel rounded-2xl p-5">
+                    <h3 class="text-sm font-bold text-white mb-4 flex items-center gap-2">
+                        <i data-lucide="clock" class="w-4 h-4 text-sky-400"></i>
+                        Ritmo de Despacho por Hora (m³)
+                    </h3>
+                    <div class="h-64">
+                        <canvas id="chart-horas"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tabla de Auditoría en Vivo -->
+            <div class="glass-panel rounded-2xl overflow-hidden">
+                <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+                    <h3 class="font-bold text-sm text-white flex items-center gap-2">
+                        <i data-lucide="list-checks" class="w-4 h-4 text-amber-500"></i>
+                        Libro Mayor de Despachos (Orden Correlativo Inmutable)
+                    </h3>
+                    <span class="text-xs text-slate-400">Los tickets anulados permanecen visibles para auditoría</span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-950/80 text-[11px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                                <th class="py-3 px-4">Ticket</th>
+                                <th class="py-3 px-4">Fecha / Hora</th>
+                                <th class="py-3 px-4">Origen</th>
+                                <th class="py-3 px-4">Material</th>
+                                <th class="py-3 px-4">Modalidad</th>
+                                <th class="py-3 px-4 text-right">Volumen (m³)</th>
+                                <th class="py-3 px-4 text-right">Peso (Tn)</th>
+                                <th class="py-3 px-4">Dominio / Chofer</th>
+                                <th class="py-3 px-4">Hash</th>
+                                <th class="py-3 px-4 text-center">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="audit-table-body" class="divide-y divide-slate-800/70 text-xs">
+                            <!-- Filas dinámicas -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ========================================================= -->
+    <!-- MODAL DE CONFIGURACIÓN (SUPABASE, WSP Y PUNTOS DE CARGA)  -->
+    <!-- ========================================================= -->
+    <div id="config-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="glass-panel rounded-2xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto border border-slate-700">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-5">
+                <h2 class="text-lg font-bold text-white flex items-center gap-2">
+                    <i data-lucide="sliders" class="w-5 h-5 text-amber-500"></i>
+                    Configuración del Sistema en Circuito Cerrado
+                </h2>
+                <button onclick="closeConfigModal()" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+
+            <div class="space-y-5 text-sm">
+                <!-- Empresa y WhatsApp -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-400 mb-1">Nombre de la Arenera</label>
+                        <input type="text" id="cfg-empresa" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-400 mb-1">WhatsApp Destino Dueños (con cód. país)</label>
+                        <input type="text" id="cfg-wsp" placeholder="Ej: 5493434123456" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 font-mono text-white">
+                        <span class="text-[10px] text-slate-400">Dejar vacío para elegir contacto/grupo al enviar</span>
+                    </div>
+                </div>
+
+                <!-- Densidad y Tipos de Arena -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-400 mb-1">Densidad Conversión (Tn por m³)</label>
+                        <input type="number" step="0.01" id="cfg-densidad" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 font-mono text-white">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-400 mb-1">Tipos de Arena (separados por coma)</label>
+                        <input type="text" id="cfg-arenas" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white">
+                    </div>
+                </div>
+
+                <!-- Puntos de Carga -->
+                <div>
+                    <label class="block text-xs font-bold text-slate-400 mb-1">Puntos de Carga Habilitados (Formato: TIPO:NOMBRE, separados por coma)</label>
+                    <textarea id="cfg-origenes" rows="2" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 font-mono text-xs text-white"></textarea>
+                    <span class="text-[10px] text-slate-400">Tipos válidos: PILETA, PILA, TOLVA, SILO. Ej: TOLVA:Tolva 1, SILO:Silo Norte, PILA:Pila 3, PILETA:Pileta 2</span>
+                </div>
+
+                <!-- Credenciales Supabase -->
+                <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold uppercase text-emerald-400 flex items-center gap-1.5">
+                            <i data-lucide="database" class="w-4 h-4"></i>
+                            Conexión Tiempo Real (Supabase)
+                        </span>
+                        <span class="text-[11px] text-slate-400">Opcional: si está vacío usa almacenamiento local</span>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">Supabase Project URL</label>
+                        <input type="text" id="cfg-sb-url" placeholder="https://xyzcompany.supabase.co" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 font-mono text-xs text-white">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">Supabase Anon Public Key</label>
+                        <input type="password" id="cfg-sb-key" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 font-mono text-xs text-white">
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-6 flex justify-end gap-3">
+                <button onclick="closeConfigModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold text-sm">Cancelar</button>
+                <button onclick="saveConfig()" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm">Guardar y Aplicar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- LÓGICA DE APLICACIÓN, REALTIME, HASH Y WHATSAPP           -->
+    <!-- ========================================================= -->
+    <script>
+        // --- ESTADO GLOBAL Y CONFIGURACIÓN POR DEFECTO ---
+        const DEFAULT_CONFIG = {
+            empresa: 'ARENERA DEL LITORAL S.A.',
+            wsp: '', // Ej: '5493434000000'
+            densidad: 1.55,
+            arenas: ['Arena Fina', 'Arena Mediana', 'Arena Gruesa', 'Arena Clasificada'],
+            origenes: [
+                { tipo: 'TOLVA', nombre: 'Tolva 1' },
+                { tipo: 'TOLVA', nombre: 'Tolva 2' },
+                { tipo: 'SILO', nombre: 'Silo 1' },
+                { tipo: 'PILA', nombre: 'Pila Norte' },
+                { tipo: 'PILETA', nombre: 'Pileta 1' },
+                { tipo: 'PILETA', nombre: 'Pileta 2' }
+            ],
+            sbUrl: '',
+            sbKey: ''
+        };
+
+        let config = JSON.parse(localStorage.getItem('sandcore_config')) || DEFAULT_CONFIG;
+        let tickets = [];
+        let supabaseClient = null;
+        let selectedOrigen = config.origenes[0];
+        let selectedArena = config.arenas[0];
+        let isBalanzaMode = false;
+        let chartOrigenes = null;
+        let chartHoras = null;
+
+        // --- INICIALIZACIÓN ---
+        document.addEventListener('DOMContentLoaded', async () => {
+            lucide.createIcons();
+            updateClock();
+            setInterval(updateClock, 1000);
+
+            // Setear fecha de hoy en filtro de auditoría
+            const today = new Date().toISOString().split('T')[0];
+            document.getElementById('filter-date').value = today;
+
+            renderConfigSelectors();
+            await initDataConnection();
+            updateLiveTicketPreview();
+        });
+
+        function updateClock() {
+            const now = new Date();
+            document.getElementById('live-clock').textContent = now.toLocaleTimeString('es-AR', { hour12: false });
+            document.getElementById('live-date').textContent = now.toLocaleDateString('es-AR');
+            document.getElementById('tk-fecha').textContent = `${now.toLocaleDateString('es-AR')} ${now.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`;
+        }
+
+        // --- CONEXIÓN SUPABASE O MODO LOCAL ---
+        async function initDataConnection() {
+            const dot = document.getElementById('conn-dot');
+            const label = document.getElementById('conn-label');
+
+            if (config.sbUrl && config.sbKey) {
+                try {
+                    supabaseClient = window.supabase.createClient(config.sbUrl, config.sbKey);
+                    const { data, error } = await supabaseClient
+                        .from('despachos_tickets')
+                        .select('*')
+                        .order('id', { ascending: false })
+                        .limit(500);
+
+                    if (error) throw error;
+
+                    tickets = data || [];
+                    dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping';
+                    label.textContent = 'Conectado en Vivo (Supabase Realtime)';
+                    label.className = 'text-emerald-400 font-semibold';
+
+                    // Suscripción en tiempo real para los dueños
+                    supabaseClient
+                        .channel('tickets-live')
+                        .on('postgres_changes', { event: '*', schema: 'public', table: 'despachos_tickets' }, payload => {
+                            handleRealtimeEvent(payload);
+                        })
+                        .subscribe();
+
+                } catch (err) {
+                    console.error('Error Supabase:', err);
+                    dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+                    label.textContent = 'Error Supabase - Operando en Respaldo Local';
+                    loadLocalTickets();
+                }
+            } else {
+                supabaseClient = null;
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+                label.textContent = 'Modo Local (Configure Supabase en ⚙ para nube)';
+                loadLocalTickets();
+            }
+
+            refreshAllUI();
+        }
+
+        function loadLocalTickets() {
+            const saved = localStorage.getItem('sandcore_tickets');
+            if (saved) {
+                tickets = JSON.parse(saved);
+            } else {
+                // Datos iniciales de muestra para demostración ejecutiva
+                const now = new Date();
+                tickets = [
+                    {
+                        id: 102,
+                        created_at: new Date(now.getTime() - 25 * 60000).toISOString(),
+                        operador_nombre: 'Operador Turno 1',
+                        origen_tipo: 'TOLVA',
+                        origen_numero: 'Tolva 1',
+                        tipo_arena: 'Arena Fina',
+                        pasa_por_balanza: true,
+                        cantidad_m3: 18.06,
+                        peso_neto_tn: 28.00,
+                        densidad_aplicada: 1.55,
+                        patente_camion: 'AF 892 KL',
+                        chofer_nombre: 'M. Gómez',
+                        estado: 'EMITIDO',
+                        hash_integridad: '9F4A-102'
+                    },
+                    {
+                        id: 101,
+                        created_at: new Date(now.getTime() - 75 * 60000).toISOString(),
+                        operador_nombre: 'Operador Turno 1',
+                        origen_tipo: 'PILETA',
+                        origen_numero: 'Pileta 2',
+                        tipo_arena: 'Arena Gruesa',
+                        pasa_por_balanza: false,
+                        cantidad_m3: 15.00,
+                        peso_neto_tn: 23.25,
+                        densidad_aplicada: 1.55,
+                        patente_camion: 'AD 310 RT',
+                        chofer_nombre: 'C. Pérez',
+                        estado: 'EMITIDO',
+                        hash_integridad: '3C8E-101'
+                    }
+                ];
+                localStorage.setItem('sandcore_tickets', JSON.stringify(tickets));
+            }
+        }
+
+        function handleRealtimeEvent(payload) {
+            if (payload.eventType === 'INSERT') {
+                tickets.unshift(payload.new);
+            } else if (payload.eventType === 'UPDATE') {
+                const idx = tickets.findIndex(t => t.id === payload.new.id);
+                if (idx !== -1) tickets[idx] = payload.new;
+            }
+            refreshAllUI();
+        }
+
+        // --- RENDERIZADO DE BOTONES DE CABECERA ---
+        function renderConfigSelectors() {
+            document.getElementById('tk-empresa').textContent = config.empresa;
+            document.getElementById('lbl-densidad').textContent = config.densidad.toFixed(2);
+
+            // Grilla de Orígenes
+            const origenGrid = document.getElementById('origen-grid');
+            origenGrid.innerHTML = '';
+            const filterOrigen = document.getElementById('filter-origen');
+            filterOrigen.innerHTML = '<option value="ALL">Todos los orígenes</option>';
+
+            config.origenes.forEach((orig, idx) => {
+                const isSelected = selectedOrigen && selectedOrigen.nombre === orig.nombre;
+                const badgeColors = {
+                    'TOLVA': 'text-amber-400 bg-amber-500/10 border-amber-500/30',
+                    'SILO': 'text-sky-400 bg-sky-500/10 border-sky-500/30',
+                    'PILA': 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30',
+                    'PILETA': 'text-purple-400 bg-purple-500/10 border-purple-500/30'
+                };
+                const colorClass = badgeColors[orig.tipo] || 'text-slate-400 bg-slate-800';
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.onclick = () => {
+                    selectedOrigen = orig;
+                    renderConfigSelectors();
+                    updateLiveTicketPreview();
+                };
+                btn.className = `p-3 rounded-xl border-2 text-left transition flex flex-col justify-between ${
+                    isSelected 
+                    ? 'border-amber-500 bg-amber-500/15 shadow-md shadow-amber-500/10' 
+                    : 'border-slate-800 bg-slate-900/70 hover:border-slate-700'
+                }`;
+                btn.innerHTML = `
+                    <span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border w-fit ${colorClass}">${orig.tipo}</span>
+                    <span class="font-bold text-sm text-white mt-1.5">${orig.nombre}</span>
+                `;
+                origenGrid.appendChild(btn);
+
+                // Poblar filtro dueños
+                const opt = document.createElement('option');
+                opt.value = orig.nombre;
+                opt.textContent = `${orig.tipo} - ${orig.nombre}`;
+                filterOrigen.appendChild(opt);
+            });
+
+            // Grilla de Tipos de Arena
+            const arenaGrid = document.getElementById('arena-grid');
+            arenaGrid.innerHTML = '';
+            config.arenas.forEach(arena => {
+                const isSelected = selectedArena === arena;
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.onclick = () => {
+                    selectedArena = arena;
+                    renderConfigSelectors();
+                    updateLiveTicketPreview();
+                };
+                btn.className = `py-2.5 px-3 rounded-xl border text-xs font-bold transition ${
+                    isSelected
+                    ? 'border-amber-500 bg-amber-500 text-slate-950'
+                    : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                }`;
+                btn.textContent = arena;
+                arenaGrid.appendChild(btn);
+            });
+        }
+
+        function setBalanzaMode(useBalanza) {
+            isBalanzaMode = useBalanza;
+            const btnM3 = document.getElementById('btn-mode-m3');
+            const btnTn = document.getElementById('btn-mode-tn');
+
+            if (!useBalanza) {
+                btnM3.className = 'p-3.5 rounded-xl border-2 border-amber-500 bg-amber-500/10 text-left transition flex items-center gap-3';
+                btnTn.className = 'p-3.5 rounded-xl border-2 border-slate-800 bg-slate-900/60 hover:border-slate-700 text-left transition flex items-center gap-3';
+                document.getElementById('input-unit-label').textContent = 'Cantidad en Metros Cúbicos (m³)';
+                document.getElementById('input-unit-badge').textContent = 'm³';
+            } else {
+                btnTn.className = 'p-3.5 rounded-xl border-2 border-sky-500 bg-sky-500/10 text-left transition flex items-center gap-3';
+                btnM3.className = 'p-3.5 rounded-xl border-2 border-slate-800 bg-slate-900/60 hover:border-slate-700 text-left transition flex items-center gap-3';
+                document.getElementById('input-unit-label').textContent = 'Peso Neto Balanza en Toneladas (Tn)';
+                document.getElementById('input-unit-badge').textContent = 'Tn';
+            }
+            updateLiveTicketPreview();
+        }
+
+        function addCantidad(val) {
+            const input = document.getElementById('input-cantidad');
+            const current = parseFloat(input.value) || 0;
+            input.value = (current + val).toFixed(2);
+            updateLiveTicketPreview();
+        }
+
+        function clearCantidad() {
+            document.getElementById('input-cantidad').value = '';
+            updateLiveTicketPreview();
+        }
+
+        // --- ACTUALIZACIÓN EN VIVO DEL TICKET TÉRMICO ---
+        function updateLiveTicketPreview() {
+            const nextId = tickets.length > 0 ? Math.max(...tickets.map(t => t.id)) + 1 : 1;
+            const formattedNum = `#${String(nextId).padStart(5, '0')}`;
+            document.getElementById('next-ticket-num').textContent = formattedNum;
+            document.getElementById('tk-numero').textContent = `TICKET ${formattedNum}`;
+
+            const rawVal = parseFloat(document.getElementById('input-cantidad').value) || 0;
+            let m3 = 0, tn = 0;
+
+            if (!isBalanzaMode) {
+                m3 = rawVal;
+                tn = rawVal * config.densidad;
+                document.getElementById('converted-preview').textContent = `Equiv. estimado: ${tn.toFixed(2)} Tn`;
+                document.getElementById('tk-modalidad').textContent = 'CUBICAJE (SIN BALANZA)';
+                document.getElementById('tk-principal').textContent = `${m3.toFixed(2)} m³`;
+                document.getElementById('tk-secundario').textContent = `Peso Est.: ${tn.toFixed(2)} Tn`;
+            } else {
+                tn = rawVal;
+                m3 = rawVal / config.densidad;
+                document.getElementById('converted-preview').textContent = `Equiv. volumen: ${m3.toFixed(2)} m³`;
+                document.getElementById('tk-modalidad').textContent = 'BALANZA CAMIÓN (PESO NETO)';
+                document.getElementById('tk-principal').textContent = `${tn.toFixed(2)} Tn`;
+                document.getElementById('tk-secundario').textContent = `Vol. Equiv.: ${m3.toFixed(2)} m³`;
+            }
+
+            document.getElementById('tk-origen').textContent = `${selectedOrigen.tipo} - ${selectedOrigen.nombre}`;
+            document.getElementById('tk-arena').textContent = selectedArena;
+            document.getElementById('tk-patente').textContent = document.getElementById('input-patente').value.trim() || 'S/D';
+            document.getElementById('tk-chofer').textContent = document.getElementById('input-chofer').value.trim() || 'S/D';
+            document.getElementById('tk-operador').textContent = document.getElementById('input-operador').value.trim() || 'Operador';
+        }
+
+        // --- GENERADOR DE HASH DE INTEGRIDAD (ANTI-FRAUDE WSP) ---
+        async function generateIntegrityHash(ticketData) {
+            const rawString = `${ticketData.id}|${ticketData.origen_numero}|${ticketData.cantidad_m3}|${ticketData.peso_neto_tn}|SANDCORE_SECRET`;
+            const msgBuffer = new TextEncoder().encode(rawString);
+            const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
+            const hashArray = Array.from(new Uint8Array(hashBuffer));
+            const hex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+            return `${hex.substring(0, 4)}-${ticketData.id}`;
+        }
+
+        // --- EMISIÓN DE TICKET + IMPRESIÓN + WHATSAPP ---
+        async function emitirTicket() {
+            const rawVal = parseFloat(document.getElementById('input-cantidad').value);
+            if (!rawVal || rawVal <= 0) {
+                alert('Ingrese una cantidad válida de metros cúbicos o toneladas antes de emitir el ticket.');
+                return;
+            }
+
+            const btn = document.getElementById('btn-emitir');
+            btn.disabled = true;
+            btn.classList.add('opacity-60');
+
+            const m3 = isBalanzaMode ? Number((rawVal / config.densidad).toFixed(2)) : Number(rawVal.toFixed(2));
+            const tn = isBalanzaMode ? Number(rawVal.toFixed(2)) : Number((rawVal * config.densidad).toFixed(2));
+            const patente = document.getElementById('input-patente').value.trim() || 'S/D';
+            const chofer = document.getElementById('input-chofer').value.trim() || 'S/D';
+            const operador = document.getElementById('input-operador').value.trim() || 'Operador Cabecera';
+
+            const provisionalId = tickets.length > 0 ? Math.max(...tickets.map(t => t.id)) + 1 : 1;
+            const hash = await generateIntegrityHash({
+                id: provisionalId,
+                origen_numero: selectedOrigen.nombre,
+                cantidad_m3: m3,
+                peso_neto_tn: tn
+            });
+
+            let newTicket = {
+                id: provisionalId,
+                created_at: new Date().toISOString(),
+                operador_nombre: operador,
+                origen_tipo: selectedOrigen.tipo,
+                origen_numero: selectedOrigen.nombre,
+                tipo_arena: selectedArena,
+                pasa_por_balanza: isBalanzaMode,
+                cantidad_m3: m3,
+                peso_neto_tn: tn,
+                densidad_aplicada: config.densidad,
+                patente_camion: patente,
+                chofer_nombre: chofer,
+                estado: 'EMITIDO',
+                hash_integridad: hash
+            };
+
+            try {
+                if (supabaseClient) {
+                    const { id, ...insertPayload } = newTicket; // Dejar que PostgreSQL asigne BIGSERIAL exacto
+                    const { data, error } = await supabaseClient
+                        .from('despachos_tickets')
+                        .insert([insertPayload])
+                        .select()
+                        .single();
+
+                    if (error) throw error;
+                    newTicket = data;
+                } else {
+                    tickets.unshift(newTicket);
+                    localStorage.setItem('sandcore_tickets', JSON.stringify(tickets));
+                }
+
+                // Actualizar ticket en pantalla con el Hash real antes de imprimir
+                document.getElementById('tk-numero').textContent = `TICKET #${String(newTicket.id).padStart(5, '0')}`;
+                document.getElementById('tk-hash').textContent = `HASH: #${newTicket.hash_integridad}`;
+
+                refreshAllUI();
+
+                // 1. Disparar impresión térmica
+                setTimeout(() => {
+                    window.print();
+                    // 2. Disparar WhatsApp inmediatamente después
+                    sendToWhatsApp(newTicket);
+                }, 150);
+
+                // Limpiar campos variables para el próximo camión
+                document.getElementById('input-cantidad').value = '';
+                document.getElementById('input-patente').value = '';
+                document.getElementById('input-chofer').value = '';
+                updateLiveTicketPreview();
+
+            } catch (err) {
+                alert('Error al registrar el ticket: ' + err.message);
+            } finally {
+                btn.disabled = false;
+                btn.classList.remove('opacity-60');
+            }
+        }
+
+        // --- FORMATEO Y ENVÍO DIRECTO A WHATSAPP (OPCIÓN A SIN COSTO) ---
+        function sendToWhatsApp(tk) {
+            const fechaObj = new Date(tk.created_at);
+            const fechaStr = `${fechaObj.toLocaleDateString('es-AR')} ${fechaObj.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })} hs`;
+            const numStr = String(tk.id).padStart(5, '0');
+            const modalidadStr = tk.pasa_por_balanza ? 'CON BALANZA (Peso Neto)' : 'SIN BALANZA (Cubicaje)';
+            const cargaStr = tk.pasa_por_balanza
+                ? `*${Number(tk.peso_neto_tn).toFixed(2)} Tn* (Equiv. ${Number(tk.cantidad_m3).toFixed(2)} m³)`
+                : `*${Number(tk.cantidad_m3).toFixed(2)} m³* (Est. ${Number(tk.peso_neto_tn).toFixed(2)} Tn)`;
+
+            const mensaje = 
+`*${config.empresa}*
+*TICKET DE DESPACHO #${numStr}*
+--------------------------------
+*Fecha/Hora:* ${fechaStr}
+*Origen:* ${tk.origen_tipo} - *${tk.origen_numero}*
+*Material:* ${tk.tipo_arena}
+*Modalidad:* ${modalidadStr}
+*Carga:* ${cargaStr}
+*Dominio:* ${tk.patente_camion || 'S/D'} | *Chofer:* ${tk.chofer_nombre || 'S/D'}
+*Operador:* ${tk.operador_nombre}
+--------------------------------
+Cód. Trazabilidad: *#${tk.hash_integridad}*`;
+
+            const encoded = encodeURIComponent(mensaje);
+            const phone = config.wsp ? config.wsp.replace(/\D/g, '') : '';
+            const url = phone ? `https://wa.me/${phone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+            window.open(url, '_blank');
+        }
+
+        // --- REFRESCO DE INTERFACES (CABECERA + DUEÑOS) ---
+        function refreshAllUI() {
+            const validToday = tickets.filter(t => t.estado === 'EMITIDO');
+            document.getElementById('badge-live-count').textContent = validToday.length;
+
+            // Lista rápida en Cabecera
+            const recentList = document.getElementById('cabecera-recent-list');
+            recentList.innerHTML = '';
+            tickets.slice(0, 4).forEach(tk => {
+                const isAnulado = tk.estado === 'ANULADO';
+                const timeStr = new Date(tk.created_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+                const div = document.createElement('div');
+                div.className = `p-2.5 rounded-xl border flex items-center justify-between ${isAnulado ? 'bg-rose-950/20 border-rose-900/50 opacity-60' : 'bg-slate-900/90 border-slate-800'}`;
+                div.innerHTML = `
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="font-mono font-bold text-xs text-amber-400">#${String(tk.id).padStart(5, '0')}</span>
+                            <span class="text-xs font-bold text-white">${tk.origen_numero}</span>
+                            <span class="text-[10px] text-slate-400">${timeStr}</span>
+                        </div>
+                        <div class="text-[11px] text-slate-300 mt-0.5">
+                            ${tk.pasa_por_balanza ? `${Number(tk.peso_neto_tn).toFixed(2)} Tn` : `${Number(tk.cantidad_m3).toFixed(2)} m³`} · ${tk.tipo_arena} (${tk.patente_camion || 'S/D'})
+                        </div>
+                    </div>
+                    <button onclick='sendToWhatsApp(${JSON.stringify(tk)})' title="Reenviar por WhatsApp" class="p-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-400 border border-emerald-500/30 transition">
+                        <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                    </button>
+                `;
+                recentList.appendChild(div);
+            });
+
+            renderDashboard();
+            lucide.createIcons();
+        }
+
+        // --- DASHBOARD EJECUTIVO DE DUEÑOS ---
+        function renderDashboard() {
+            const filterDate = document.getElementById('filter-date').value;
+            const filterOrigen = document.getElementById('filter-origen').value;
+            const filterBalanza = document.getElementById('filter-balanza').value;
+
+            const filtered = tickets.filter(t => {
+                const tDate = new Date(t.created_at).toISOString().split('T')[0];
+                if (filterDate && tDate !== filterDate) return false;
+                if (filterOrigen !== 'ALL' && t.origen_numero !== filterOrigen) return false;
+                if (filterBalanza === 'BALANZA' && !t.pasa_por_balanza) return false;
+                if (filterBalanza === 'CUBICAJE' && t.pasa_por_balanza) return false;
+                return true;
+            });
+
+            const validos = filtered.filter(t => t.estado === 'EMITIDO');
+            const anulados = filtered.filter(t => t.estado === 'ANULADO');
+
+            const totalM3 = validos.reduce((acc, t) => acc + Number(t.cantidad_m3), 0);
+            const totalTn = validos.reduce((acc, t) => acc + Number(t.peso_neto_tn), 0);
+            const tnBalanza = validos.filter(t => t.pasa_por_balanza).reduce((acc, t) => acc + Number(t.peso_neto_tn), 0);
+            const viajesCubicaje = validos.filter(t => !t.pasa_por_balanza).length;
+
+            document.getElementById('kpi-m3').innerHTML = `${totalM3.toFixed(2)} <span class="text-base text-amber-500">m³</span>`;
+            document.getElementById('kpi-m3-sub').textContent = `${viajesCubicaje} viajes por cubicaje directo`;
+            document.getElementById('kpi-tn').innerHTML = `${totalTn.toFixed(2)} <span class="text-base text-sky-400">Tn</span>`;
+            document.getElementById('kpi-tn-sub').textContent = `${tnBalanza.toFixed(2)} Tn certificadas en balanza`;
+            document.getElementById('kpi-tickets').textContent = validos.length;
+            document.getElementById('kpi-anulados').textContent = anulados.length;
+
+            if (validos.length > 0) {
+                const lastTime = new Date(validos[0].created_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+                document.getElementById('kpi-ultimo').textContent = `Último despacho: #${String(validos[0].id).padStart(5, '0')} a las ${lastTime} hs`;
+            } else {
+                document.getElementById('kpi-ultimo').textContent = 'Último despacho: Sin registros';
+            }
+
+            // Tabla de Auditoría
+            const tbody = document.getElementById('audit-table-body');
+            tbody.innerHTML = '';
+            filtered.forEach(tk => {
+                const isAnulado = tk.estado === 'ANULADO';
+                const f = new Date(tk.created_at);
+                const dateStr = `${f.toLocaleDateString('es-AR')} ${f.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`;
+                
+                const tr = document.createElement('tr');
+                tr.className = isAnulado ? 'bg-rose-950/20 text-rose-300/70 line-through' : 'hover:bg-slate-800/40 text-slate-200';
+                tr.innerHTML = `
+                    <td class="py-3 px-4 font-mono font-bold ${isAnulado ? 'text-rose-400' : 'text-amber-400'}">#${String(tk.id).padStart(5, '0')}</td>
+                    <td class="py-3 px-4 font-mono text-[11px]">${dateStr}</td>
+                    <td class="py-3 px-4 font-semibold">${tk.origen_tipo}: ${tk.origen_numero}</td>
+                    <td class="py-3 px-4">${tk.tipo_arena}</td>
+                    <td class="py-3 px-4">
+                        <span class="px-2 py-0.5 rounded text-[10px] font-bold ${tk.pasa_por_balanza ? 'bg-sky-500/20 text-sky-300' : 'bg-amber-500/20 text-amber-300'}">
+                            ${tk.pasa_por_balanza ? 'BALANZA' : 'CUBICAJE'}
+                        </span>
+                    </td>
+                    <td class="py-3 px-4 text-right font-mono font-bold">${Number(tk.cantidad_m3).toFixed(2)}</td>
+                    <td class="py-3 px-4 text-right font-mono font-bold">${Number(tk.peso_neto_tn).toFixed(2)}</td>
+                    <td class="py-3 px-4">${tk.patente_camion || 'S/D'} <span class="text-slate-400">(${tk.chofer_nombre || 'S/D'})</span></td>
+                    <td class="py-3 px-4 font-mono text-[11px] text-slate-400">#${tk.hash_integridad}</td>
+                    <td class="py-3 px-4 text-center">
+                        ${!isAnulado ? `
+                            <button onclick="anularTicket(${tk.id})" title="Anular Ticket (Queda auditado)" class="px-2 py-1 rounded bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800/60 text-[10px] font-bold">
+                                Anular
+                            </button>
+                        ` : `<span class="text-[10px] font-bold text-rose-400 no-underline">ANULADO</span>`}
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            updateCharts(validos);
+        }
+
+        async function anularTicket(id) {
+            const motivo = prompt(`Ingrese el motivo de anulación del Ticket #${String(id).padStart(5, '0')} (quedará registrado en auditoría):`);
+            if (!motivo || !motivo.trim()) return;
+
+            if (supabaseClient) {
+                const { error } = await supabaseClient
+                    .from('despachos_tickets')
+                    .update({ estado: 'ANULADO', motivo_anulacion: motivo.trim() })
+                    .eq('id', id);
+                if (error) {
+                    alert('Error al anular: ' + error.message);
+                    return;
+                }
+            } else {
+                const idx = tickets.findIndex(t => t.id === id);
+                if (idx !== -1) {
+                    tickets[idx].estado = 'ANULADO';
+                    tickets[idx].motivo_anulacion = motivo.trim();
+                    localStorage.setItem('sandcore_tickets', JSON.stringify(tickets));
+                }
+            }
+            refreshAllUI();
+        }
+
+        // --- GRÁFICOS CHART.JS ---
+        function updateCharts(validos) {
+            // 1. Por Origen
+            const origenMap = {};
+            validos.forEach(t => {
+                origenMap[t.origen_numero] = (origenMap[t.origen_numero] || 0) + Number(t.cantidad_m3);
+            });
+
+            const ctx1 = document.getElementById('chart-origenes').getContext('2d');
+            if (chartOrigenes) chartOrigenes.destroy();
+            chartOrigenes = new Chart(ctx1, {
+                type: 'bar',
+                data: {
+                    labels: Object.keys(origenMap),
+                    datasets: [{
+                        label: 'Metros Cúbicos (m³)',
+                        data: Object.values(origenMap),
+                        backgroundColor: '#f59e0b',
+                        borderRadius: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { grid: { color: '#1e293b' }, ticks: { color: '#94a3b8' } },
+                        x: { grid: { display: false }, ticks: { color: '#94a3b8' } }
+                    }
+                }
+            });
+
+            // 2. Por Hora
+            const hourMap = {};
+            for (let h = 6; h <= 20; h++) hourMap[`${String(h).padStart(2, '0')}:00`] = 0;
+            validos.forEach(t => {
+                const hr = `${String(new Date(t.created_at).getHours()).padStart(2, '0')}:00`;
+                hourMap[hr] = (hourMap[hr] || 0) + Number(t.cantidad_m3);
+            });
+
+            const ctx2 = document.getElementById('chart-horas').getContext('2d');
+            if (chartHoras) chartHoras.destroy();
+            chartHoras = new Chart(ctx2, {
+                type: 'line',
+                data: {
+                    labels: Object.keys(hourMap),
+                    datasets: [{
+                        label: 'Despacho Horario (m³)',
+                        data: Object.values(hourMap),
+                        borderColor: '#38bdf8',
+                        backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                        fill: true,
+                        tension: 0.35
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { grid: { color: '#1e293b' }, ticks: { color: '#94a3b8' } },
+                        x: { grid: { display: false }, ticks: { color: '#94a3b8' } }
+                    }
+                }
+            });
+        }
+
+        // --- EXPORTACIÓN EXCEL (.XLSX) ---
+        function exportToExcel() {
+            const rows = tickets.map(t => ({
+                'N° Ticket': t.id,
+                'Fecha y Hora': new Date(t.created_at).toLocaleString('es-AR'),
+                'Estado': t.estado,
+                'Tipo Origen': t.origen_tipo,
+                'Punto Carga': t.origen_numero,
+                'Tipo Arena': t.tipo_arena,
+                'Modalidad': t.pasa_por_balanza ? 'CON BALANZA' : 'SIN BALANZA',
+                'Volumen (m3)': Number(t.cantidad_m3),
+                'Peso (Tn)': Number(t.peso_neto_tn),
+                'Patente': t.patente_camion || '',
+                'Chofer': t.chofer_nombre || '',
+                'Operador': t.operador_nombre,
+                'Hash Trazabilidad': t.hash_integridad,
+                'Motivo Anulacion': t.motivo_anulacion || ''
+            }));
+
+            const ws = XLSX.utils.json_to_sheet(rows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Auditoria_Despachos');
+            XLSX.writeFile(wb, `Auditoria_Despachos_Arenera_${new Date().toISOString().split('T')[0]}.xlsx`);
+        }
+
+        // --- NAVEGACIÓN Y MODAL DE CONFIGURACIÓN ---
+        function switchView(view) {
+            const vCab = document.getElementById('view-cabecera');
+            const vDue = document.getElementById('view-duenos');
+            const bCab = document.getElementById('btn-view-cabecera');
+            const bDue = document.getElementById('btn-view-duenos');
+
+            if (view === 'cabecera') {
+                vCab.classList.remove('hidden');
+                vDue.classList.add('hidden');
+                bCab.className = 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all bg-amber-500 text-slate-950 shadow';
+                bDue.className = 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all text-slate-400 hover:text-white';
+            } else {
+                vCab.classList.add('hidden');
+                vDue.classList.remove('hidden');
+                bDue.className = 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all bg-amber-500 text-slate-950 shadow';
+                bCab.className = 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all text-slate-400 hover:text-white';
+                renderDashboard();
+            }
+        }
+
+        function openConfigModal() {
+            document.getElementById('cfg-empresa').value = config.empresa;
+            document.getElementById('cfg-wsp').value = config.wsp;
+            document.getElementById('cfg-densidad').value = config.densidad;
+            document.getElementById('cfg-arenas').value = config.arenas.join(', ');
+            document.getElementById('cfg-origenes').value = config.origenes.map(o => `${o.tipo}:${o.nombre}`).join(', ');
+            document.getElementById('cfg-sb-url').value = config.sbUrl;
+            document.getElementById('cfg-sb-key').value = config.sbKey;
+
+            const modal = document.getElementById('config-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeConfigModal() {
+            const modal = document.getElementById('config-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        async function saveConfig() {
+            const origenesRaw = document.getElementById('cfg-origenes').value.split(',').map(s => s.trim()).filter(Boolean);
+            const parsedOrigenes = origenesRaw.map(item => {
+                const [tipo, ...rest] = item.split(':');
+                return {
+                    tipo: (tipo || 'TOLVA').trim().toUpperCase(),
+                    nombre: rest.join(':').trim() || tipo.trim()
+                };
+            });
+
+            config = {
+                empresa: document.getElementById('cfg-empresa').value.trim() || DEFAULT_CONFIG.empresa,
+                wsp: document.getElementById('cfg-wsp').value.trim(),
+                densidad: parseFloat(document.getElementById('cfg-densidad').value) || 1.55,
+                arenas: document.getElementById('cfg-arenas').value.split(',').map(s => s.trim()).filter(Boolean),
+                origenes: parsedOrigenes.length > 0 ? parsedOrigenes : DEFAULT_CONFIG.origenes,
+                sbUrl: document.getElementById('cfg-sb-url').value.trim(),
+                sbKey: document.getElementById('cfg-sb-key').value.trim()
+            };
+
+            localStorage.setItem('sandcore_config', JSON.stringify(config));
+            selectedOrigen = config.origenes[0];
+            selectedArena = config.arenas[0];
+
+            closeConfigModal();
+            renderConfigSelectors();
+            await initDataConnection();
+            updateLiveTicketPreview();
+        }
+    </script>
+</body>
+</html>
