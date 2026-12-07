@@ -1,1 +1,173 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Imprimir Ticket - CONTROL ARENERA</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            background: #0f172a;
+            color: #f8fafc;
+            font-family: 'JetBrains Mono', monospace;
+            margin: 0;
+            padding: 24px 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 16px;
+        }
+        .toolbar {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        button {
+            border: 0;
+            border-radius: 10px;
+            padding: 12px 18px;
+            font-family: inherit;
+            font-weight: 800;
+            font-size: 13px;
+            cursor: pointer;
+        }
+        .btn-print {
+            background: #f59e0b;
+            color: #090d16;
+        }
+        .btn-refresh {
+            background: #1e293b;
+            color: #f8fafc;
+            border: 1px solid #334155;
+        }
+        .ticket {
+            width: 300px;
+            background: #ffffff;
+            color: #000000;
+            padding: 16px;
+            border-radius: 6px;
+            box-sizing: border-box;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        .center { text-align: center; }
+        .bold { font-weight: 700; }
+        .extrabold { font-weight: 800; }
+        .line {
+            border-bottom: 1px dashed #000;
+            margin: 10px 0;
+            padding-bottom: 10px;
+        }
+        .row {
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+            margin: 4px 0;
+        }
+        .box {
+            border: 1px solid #000;
+            padding: 8px;
+            text-align: center;
+            margin: 10px 0;
+        }
+        .main-val {
+            font-size: 22px;
+            font-weight: 800;
+            margin: 2px 0;
+        }
+        @media print {
+            body {
+                background: #fff;
+                padding: 0;
+                margin: 0;
+                align-items: flex-start;
+            }
+            .toolbar { display: none; }
+            .ticket {
+                width: 76mm;
+                padding: 2mm;
+                border-radius: 0;
+                box-shadow: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="toolbar">
+        <button class="btn-print" onclick="window.print()">IMPRIMIR TICKET</button>
+        <button class="btn-refresh" onclick="loadLatestTicket()">ACTUALIZAR ÚLTIMO</button>
+    </div>
 
+    <div class="ticket" id="ticket-view">
+        <div class="center line">
+            <div class="extrabold" style="font-size: 16px;" id="t-titulo">CONTROL ARENERA</div>
+            <div style="font-size: 10px;">REGISTRO DE DESPACHO</div>
+            <div class="bold" style="font-size: 14px; margin-top: 6px;" id="t-nro">TICKET 00001</div>
+        </div>
+
+        <div class="line">
+            <div class="row"><span>FECHA/HORA:</span><span class="bold" id="t-fecha">--/--/---- --:--</span></div>
+            <div class="row"><span>ORIGEN:</span><span class="bold" id="t-origen">--</span></div>
+            <div class="row"><span>MATERIAL:</span><span class="bold" id="t-arena">--</span></div>
+            <div class="row"><span>MEDICIÓN:</span><span class="bold" id="t-mod">--</span></div>
+        </div>
+
+        <div class="box">
+            <div style="font-size: 10px;">CARGA AUTORIZADA</div>
+            <div class="main-val" id="t-main">0.00 m³</div>
+            <div style="font-size: 11px;" id="t-sub">Peso Est.: 0.00 Tn</div>
+        </div>
+
+        <div class="line">
+            <div class="row"><span>DOMINIO:</span><span class="bold" id="t-patente">S/D</span></div>
+            <div class="row"><span>CHOFER:</span><span class="bold" id="t-chofer">S/D</span></div>
+            <div class="row"><span>OPERADOR:</span><span class="bold" id="t-operador">--</span></div>
+        </div>
+
+        <div class="center" style="font-size: 10px;">
+            <div>COMPROBANTE DE CARGA</div>
+            <div class="bold" style="margin-top: 4px;" id="t-pie">N° 00001</div>
+        </div>
+    </div>
+
+    <script>
+        function loadLatestTicket() {
+            const cfg = JSON.parse(localStorage.getItem('control_arenera_cfg') || '{}');
+            const list = JSON.parse(localStorage.getItem('control_arenera_tickets') || '[]');
+            const tk = list[0];
+
+            document.getElementById('t-titulo').textContent = cfg.tituloTicket || 'CONTROL ARENERA';
+            if (!tk) return;
+
+            const nro = tk.ticket_nro || String(tk.seq || 1).padStart(5, '0');
+            document.getElementById('t-nro').textContent = `TICKET ${nro}`;
+            document.getElementById('t-pie').textContent = `N° ${nro}`;
+
+            const f = new Date(tk.created_at || Date.now());
+            document.getElementById('t-fecha').textContent = `${f.toLocaleDateString('es-AR')} ${f.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`;
+            document.getElementById('t-origen').textContent = `${tk.origen_tipo || ''} - ${tk.origen_numero || ''}`.trim();
+            document.getElementById('t-arena').textContent = tk.tipo_arena || '--';
+            document.getElementById('t-mod').textContent = tk.pasa_por_balanza ? 'BALANZA (PESO NETO)' : 'CUBICAJE (SIN BALANZA)';
+
+            const m3 = `${Number(tk.cantidad_m3 || 0).toFixed(2)} m³`;
+            const tn = `${Number(tk.peso_neto_tn || 0).toFixed(2)} Tn`;
+
+            if (tk.pasa_por_balanza) {
+                document.getElementById('t-main').textContent = tn;
+                document.getElementById('t-sub').textContent = `Vol. Equiv.: ${m3}`;
+            } else {
+                document.getElementById('t-main').textContent = m3;
+                document.getElementById('t-sub').textContent = `Peso Est.: ${tn}`;
+            }
+
+            document.getElementById('t-patente').textContent = tk.patente_camion || 'S/D';
+            document.getElementById('t-chofer').textContent = tk.chofer_nombre || 'S/D';
+            document.getElementById('t-operador').textContent = tk.operador_nombre || 'Operador';
+        }
+
+        window.addEventListener('DOMContentLoaded', loadLatestTicket);
+        window.addEventListener('storage', loadLatestTicket);
+    </script>
+</body>
+</html>
