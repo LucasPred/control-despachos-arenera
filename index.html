@@ -877,34 +877,41 @@
     </script>
     <script>
 (function () {
-  function getStoredTickets() {
-    const keys = ['control_arenera_tickets', 'sandcore_fb_tickets', 'sandcore_tickets'];
-    for (const k of keys) {
+ <script>
+(function () {
+  if (document.getElementById('btn-flotante-ticket-arenera')) return;
+
+  function leerTicketsGuardados() {
+    const claves = ['control_arenera_tickets', 'sandcore_fb_tickets', 'sandcore_tickets'];
+    for (const c of claves) {
       try {
-        const arr = JSON.parse(localStorage.getItem(k) || '[]');
-        if (Array.isArray(arr) && arr.length) return arr;
+        const datos = JSON.parse(localStorage.getItem(c) || '[]');
+        if (Array.isArray(datos) && datos.length > 0) return datos;
       } catch (_) {}
     }
     return [];
   }
 
-  function findTicketFromRowText(text) {
-    const tickets = getStoredTickets();
-    const matchNro = text.match(/\b0\d{3,5}\b/);
-    if (matchNro) {
-      const found = tickets.find(t => String(t.ticket_nro || '').trim() === matchNro[0]);
-      if (found) return found;
-    }
-    return tickets[0] || null;
+  function obtenerUltimoTicket() {
+    const lista = leerTicketsGuardados();
+    if (!lista.length) return null;
+    const ordenados = [...lista].sort((a, b) => {
+      const seqA = Number(a.seq || a.id || 0);
+      const seqB = Number(b.seq || b.id || 0);
+      if (seqB !== seqA) return seqB - seqA;
+      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+    });
+    return ordenados[0];
   }
 
-  function printTicketData(tk) {
+  function imprimirUltimo() {
+    const tk = obtenerUltimoTicket();
     if (!tk) {
-      alert('No se encontraron datos guardados de este ticket.');
+      alert('Todavía no hay tickets guardados para imprimir.');
       return;
     }
-    const cfg = JSON.parse(localStorage.getItem('control_arenera_cfg') || '{}');
-    const nro = tk.ticket_nro || String(tk.seq || 1).padStart(5, '0');
+
+    const nro = tk.ticket_nro || String(tk.seq || tk.id || 1).padStart(5, '0');
     const f = new Date(tk.created_at || Date.now());
     const fecha = `${f.toLocaleDateString('es-AR')} ${f.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`;
     const m3 = `${Number(tk.cantidad_m3 || 0).toFixed(2)} m³`;
@@ -914,7 +921,7 @@
 
     const win = window.open('', '_blank', 'width=360,height=620');
     if (!win) {
-      alert('Permití las ventanas emergentes en el navegador para imprimir el ticket.');
+      alert('Habilitá las ventanas emergentes en el navegador para abrir el ticket.');
       return;
     }
 
@@ -929,7 +936,7 @@
       @media print{body{width:76mm;padding:2mm}}
     </style></head><body>
       <div class="c hr">
-        <div class="eb" style="font-size:15px">${cfg.tituloTicket || 'CONTROL ARENERA'}</div>
+        <div class="eb" style="font-size:15px">CONTROL ARENERA</div>
         <div style="font-size:10px">COMPROBANTE DE DESPACHO</div>
         <div class="b" style="font-size:13px;margin-top:4px">TICKET ${nro}</div>
       </div>
@@ -955,34 +962,15 @@
     win.document.close();
   }
 
-  function injectHistoryPrintButtons() {
-    const rows = document.querySelectorAll('table tbody tr, [data-ticket-nro]');
-    rows.forEach(row => {
-      if (row.querySelector('.btn-hist-print')) return;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn-hist-print';
-      btn.textContent = 'Ticket';
-      btn.style.cssText = 'background:#f59e0b;color:#090d16;font-weight:800;font-size:11px;padding:4px 8px;border-radius:6px;border:0;cursor:pointer;margin-left:6px;';
-      btn.addEventListener('click', function (e) {
-        e.stopPropagation();
-        const attrNro = row.getAttribute('data-ticket-nro');
-        const tickets = getStoredTickets();
-        const tk = attrNro
-          ? tickets.find(t => String(t.ticket_nro) === String(attrNro))
-          : findTicketFromRowText(row.innerText || '');
-        printTicketData(tk);
-      });
-
-      const targetCell = row.querySelector('td:last-child') || row;
-      targetCell.appendChild(btn);
-    });
-  }
-
-  window.addEventListener('DOMContentLoaded', injectHistoryPrintButtons);
-  const obs = new MutationObserver(injectHistoryPrintButtons);
-  obs.observe(document.documentElement, { childList: true, subtree: true });
+  const btn = document.createElement('button');
+  btn.id = 'btn-flotante-ticket-arenera';
+  btn.type = 'button';
+  btn.textContent = 'IMPRIMIR ÚLTIMO TICKET';
+  btn.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;background:#f59e0b;color:#090d16;font-family:monospace;font-weight:800;font-size:13px;padding:12px 16px;border-radius:10px;border:2px solid #090d16;box-shadow:0 6px 20px rgba(0,0,0,0.45);cursor:pointer;';
+  btn.addEventListener('click', imprimirUltimo);
+  document.body.appendChild(btn);
 })();
+</script>
 </script>
 </body>
 </html>
